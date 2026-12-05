@@ -17,8 +17,18 @@ async function readSessionKey(hex) {
 self.addEventListener("message",event=>{
   if(event.data?.kind!=="bind" || !event.source?.url.startsWith(base))return;
   const {hex,files}=event.data;
-  if(!files || !Object.values(files).every(id=>typeof id==="string" && /^[a-f0-9]{32}$/.test(id)))return;
-  event.waitUntil(readSessionKey(hex).then(key=>sessions.set(event.source.id,{key,files})));
+  const port=event.ports[0];
+  if(!files || !Object.values(files).every(id=>typeof id==="string" && /^[a-f0-9]{32}$/.test(id))){
+    port?.postMessage({ok:false});return;
+  }
+  // Older entry pages can request assets while their key is still being imported.
+  const id=event.source.id;
+  const binding=readSessionKey(hex).then(key=>({key,files}));
+  sessions.set(id,binding);
+  event.waitUntil(binding.then(()=>port?.postMessage({ok:true}),()=>{
+    if(sessions.get(id)===binding) sessions.delete(id);
+    port?.postMessage({ok:false});
+  }));
 });
 async function session(key) {
   const index=await decrypt("index",key);

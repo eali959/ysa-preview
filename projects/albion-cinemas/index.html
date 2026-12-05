@@ -63,10 +63,10 @@ async function unlockedFile(id, key, track = false) {
   } else encrypted = new Uint8Array(await res.arrayBuffer());
   return crypto.subtle.decrypt({name:"AES-GCM",iv:encrypted.subarray(0,12)},key,encrypted.subarray(12));
 }
-async function connectStudio() {
+async function connectStudio(hex, files) {
   if (!navigator.serviceWorker) throw Error("Please open this link in Safari, Chrome or Edge.");
   const service = navigator.serviceWorker;
-  const script = new URL(base+"worker.js?review=2",location.href).href;
+  const script = new URL(base+"worker.js?review=3",location.href).href;
   const registration = await service.register(script,{scope:base,updateViaCache:"none"});
   const claimed = () => service.controller?.scriptURL === script;
   if (!claimed()) await new Promise((resolve,reject)=>{
@@ -76,6 +76,19 @@ async function connectStudio() {
     service.addEventListener("controllerchange",check);
     registration.update().catch(()=>{});
     check();
+  });
+  // The new document requests its stylesheet and modules as soon as the browser parses the head.
+  await new Promise((resolve,reject)=>{
+    const channel=new MessageChannel();
+    const finish=ok=>{
+      clearTimeout(timer);channel.port1.close();
+      if(ok) resolve(); else reject(Error("The website could not start. Please try again."));
+    };
+    const timer=setTimeout(()=>finish(false),45000);
+    channel.port1.onmessage=event=>finish(event.data?.ok===true);
+    channel.port1.onmessageerror=()=>finish(false);
+    try {service.controller.postMessage({kind:"bind",hex,files},[channel.port2]);}
+    catch {finish(false);}
   });
 }
 async function openPage(saved) {
@@ -103,9 +116,8 @@ async function openPage(saved) {
     let html=new TextDecoder().decode(await unlockedFile(files[route],key,true));
     if(studio){
       message.textContent="Starting website…";
-      await connectStudio();
       sessionStorage.setItem(slot,raw);
-      navigator.serviceWorker.controller.postMessage({kind:"bind",hex:raw,files});
+      await connectStudio(raw,files);
       const boot='<script src="'+base+'session.js?review=2" data-slot="'+slot+'"><'+'/script>';
       html=html.replace(/<head(?:\s[^>]*)?>/i,match=>match+boot);
     } else {
